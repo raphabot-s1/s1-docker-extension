@@ -48,14 +48,17 @@ export function App() {
   // Image selection state
   const [images, setImages] = React.useState<DockerImage[]>([]);
   const [selectedImage, setSelectedImage] = React.useState<string>('');
+  const [selectedImageName, setSelectedImageName] = React.useState<string>('');
   const [loading, setLoading] = React.useState<boolean>(false);
+  const [scanning, setScanning] = React.useState<boolean>(false);
+  const [scanOutput, setScanOutput] = React.useState<string>('');
   const [error, setError] = React.useState<string | null>(null);
   
   // Form fields state
   const [apiToken, setApiToken] = React.useState<string>('');
   const [showApiToken, setShowApiToken] = React.useState<boolean>(false);
   const [managementUrl, setManagementUrl] = React.useState<string>('https://usea1-purple.sentinelone.net');
-  const [scopeType, setScopeType] = React.useState<'Account' | 'Site'>('Account');
+  const [scopeType, setScopeType] = React.useState<'ACCOUNT' | 'SITE'>('ACCOUNT');
   const [scopeId, setScopeId] = React.useState<string>('');
   const [tag, setTag] = React.useState<string>('');
   const [tagError, setTagError] = React.useState<string>('');
@@ -78,11 +81,19 @@ export function App() {
   };
 
   const handleImageChange = (event: SelectChangeEvent) => {
-    setSelectedImage(event.target.value);
+    const imageId = event.target.value;
+    setSelectedImage(imageId);
+    
+    // Find the selected image to get its name
+    const image = images.find(img => img.Id === imageId);
+    if (image) {
+      const imageName = getImageDisplayName(image);
+      setSelectedImageName(imageName);
+    }
   };
 
   const handleScopeTypeChange = (event: SelectChangeEvent) => {
-    setScopeType(event.target.value as 'Account' | 'Site');
+    setScopeType(event.target.value as 'ACCOUNT' | 'SITE');
   };
 
   const handleTagChange = (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -118,10 +129,109 @@ export function App() {
       imageId: selectedImage,
     };
     
-    // Log the configuration (just for demonstration)
+    // Log the configuration
     console.log('Scan configuration:', scanConfig);
     
-    // This doesn't do anything else yet, as per requirements
+    // Trigger the scan
+    triggerScan();
+  };
+
+  // Function to trigger the scanning process
+  const triggerScan = async () => {
+    if (!selectedImageName) {
+      console.error('No image selected');
+      return;
+    }
+
+    // Reset scan state
+    setScanning(true);
+    setScanOutput('');
+    setError(null);
+
+    try {
+      await runScanCommand();
+    } catch (err: any) {
+      console.error('Error during scan:', err);
+      setError(err.message || 'An error occurred during the scan process');
+    } finally {
+      setScanning(false);
+    }
+  };
+
+  // Function to run the actual Docker command
+  const runScanCommand = async () => {
+    let stdout = '';
+    let stderr = '';
+    
+    // Construct the full command with the parameters from the form
+    // Format: s1-cns-cli config --service-user-api-token <TOKEN> --management-console-url <URL> --scope-type <SCOPE-TYPE> --scope-id <SCOPE-ID> --tag <TAG> && s1-cns-cli scan vuln --docker-image <SELECTED IMAGE>
+    const configCommand = `s1-cns-cli config --service-user-api-token ${apiToken} --management-console-url ${managementUrl} --scope-type ${scopeType} --scope-id ${scopeId} --tag ${tag}`;
+    const scanCommand = `s1-cns-cli scan vuln --docker-image ${selectedImageName}`;
+    const fullCommand = `${configCommand} && ${scanCommand}`;
+    
+    console.log('Running command:', fullCommand);
+    
+    // Prepare the Docker command parts
+    const commandParts = [
+      'run',
+      '--entrypoint',
+      '/bin/bash',
+      '--rm',
+      'pingsafe/s1-shift-left-cli:0.5.1',
+      '-c',
+      fullCommand
+    ];
+
+    try {
+      // Execute the Docker command
+      await ddClient.docker.cli.exec(
+        commandParts[0], commandParts.slice(1),
+        {
+          stream: {
+            onOutput(data: any) {
+              if (data.stdout) {
+                stdout += data.stdout;
+                setScanOutput(prev => prev + data.stdout);
+              }
+              if (data.stderr) {
+                stderr += data.stderr;
+                console.error('Stderr:', data.stderr);
+              }
+            },
+            onError(error: any) {
+              console.error('Command error:', error);
+              setError(`An error occurred while scanning ${selectedImageName}`);
+            },
+            onClose(exitCode: number) {
+              console.log('Command exit code:', exitCode);
+              
+              if (exitCode === 0) {
+                ddClient.desktopUI.toast.success(
+                  `Successfully scanned ${selectedImageName}`
+                );
+                processScanOutput(stdout);
+              } else {
+                ddClient.desktopUI.toast.error(
+                  `Scan failed for ${selectedImageName}: ${stderr}`
+                );
+                setError(`Scan failed with exit code ${exitCode}`);
+              }
+            },
+          },
+        }
+      );
+    } catch (err: any) {
+      console.error('Error executing command:', err);
+      throw err;
+    }
+  };
+
+  // Process the scan output
+  const processScanOutput = (output: string) => {
+    // For now, just set the output to state
+    // In the future, this could parse the output and display it in a more structured way
+    console.log('Processing scan output:', output);
+    setScanOutput(output);
   };
 
   // Fetch images when component mounts
@@ -189,8 +299,8 @@ export function App() {
                 label="Scope Type"
                 onChange={handleScopeTypeChange}
               >
-                <MenuItem value="Account">Account</MenuItem>
-                <MenuItem value="Site">Site</MenuItem>
+                <MenuItem value="ACCOUNT">Account</MenuItem>
+                <MenuItem value="SITE">Site</MenuItem>
               </Select>
             </FormControl>
           </Grid>
@@ -258,7 +368,7 @@ export function App() {
                 value={selectedImage}
                 label="Container Image"
                 onChange={handleImageChange}
-                disabled={images.length === 0}
+                disabled={images.length === 0 || scanning}
               >
                 {images.length === 0 ? (
                   <MenuItem value="">
@@ -277,12 +387,69 @@ export function App() {
               variant="contained" 
               color="primary"
               onClick={handleScan}
-              disabled={!selectedImage || !apiToken || !managementUrl || !scopeId}
+              disabled={!selectedImage || !apiToken || !managementUrl || !scopeId || scanning}
               sx={{ height: 56 }} // Match the height of the dropdown
             >
-              Scan
+              {scanning ? 'Scanning...' : 'Scan'}
             </Button>
           </Stack>
+        </Box>
+      )}
+      
+      {/* Scan Output Section */}
+      {/* Live Scan Output Section - Appears when scan starts */}
+      {(scanning || scanOutput) && (
+        <Box sx={{ mt: 4 }}>
+          <Typography variant="h6" sx={{ mb: 1 }}>
+            {scanning ? (
+              <Box sx={{ display: 'flex', alignItems: 'center' }}>
+                <span>Scanning in progress</span>
+                <CircularProgress size={20} sx={{ ml: 2 }} />
+              </Box>
+            ) : (
+              'Scan Results'
+            )}
+          </Typography>
+          
+          {/* Output Terminal */}
+          <Box 
+            sx={{
+              p: 2,
+              bgcolor: '#000',
+              color: '#00FF00',
+              borderRadius: 1,
+              border: '1px solid',
+              borderColor: 'divider',
+              height: '400px',
+              overflow: 'auto',
+              fontFamily: 'monospace',
+              fontSize: '0.875rem',
+              whiteSpace: 'pre-wrap',
+              wordBreak: 'break-all',
+              position: 'relative',
+              scrollBehavior: 'smooth'
+            }}
+            id="scan-output-terminal"
+            ref={(el: HTMLDivElement | null) => {
+              // Auto-scroll to bottom when content changes
+              if (el) {
+                el.scrollTop = el.scrollHeight;
+              }
+            }}
+          >
+            {scanOutput || 'Starting scan...'}
+            {scanning && <span className="cursor">█</span>}
+          </Box>
+          
+          {/* Status information */}
+          <Box sx={{ display: 'flex', justifyContent: 'space-between', mt: 1, color: 'text.secondary' }}>
+            <Typography variant="caption">
+              {scanning ? 'Command running...' : 'Command completed'}
+            </Typography>
+            <Typography variant="caption">
+              Press ESC to cancel (not implemented yet)
+            </Typography>
+          </Box>
         </Box>
       )}
     </>
