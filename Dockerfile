@@ -23,21 +23,21 @@ COPY ui /ui
 RUN npm run build
 
 FROM alpine
-LABEL org.opencontainers.image.title="S1 Scanner" \
-    org.opencontainers.image.description="My awesome S1 Scanner extension" \
+LABEL org.opencontainers.image.title="SentinelOne Scanner Docker Extension" \
+    org.opencontainers.image.description="SentinelOne Scanner Docker Extension for Docker Desktop, built with ❤️ by Raphael Bottino" \
     org.opencontainers.image.vendor="Raphael Bottino" \
     com.docker.desktop.extension.api.version="0.4.2" \
     com.docker.extension.screenshots="" \
-    com.docker.desktop.extension.icon="" \
+    com.docker.desktop.extension.icon="sentinelone.svg" \
     com.docker.extension.detailed-description="" \
-    com.docker.extension.publisher-url="" \
-    com.docker.extension.additional-urls="" \
-    com.docker.extension.categories="" \
+    com.docker.extension.publisher-url="https://raphabot.com/" \
+    com.docker.extension.additional-urls="https://www.sentinelone.com/" \
+    com.docker.extension.categories="security" \
     com.docker.extension.changelog=""
 
 COPY --from=builder /backend/bin/service /
 COPY docker-compose.yaml .
 COPY metadata.json .
-COPY docker.svg .
+COPY sentinelone.svg .
 COPY --from=client-builder /ui/build ui
 CMD /service -socket /run/guest-services/backend.sock

@@ -1,5 +1,5 @@
 {
-  "icon": "docker.svg",
+  "icon": "sentinelone.svg",
   "vm": {
     "composefile": "docker-compose.yaml",
     "exposes": {
@@ -8,7 +8,7 @@
   },
   "ui": {
     "dashboard-tab": {
-      "title": "S1 Scanner",
+      "title": "SentinelOne Scanner",
       "src": "index.html",
       "root": "ui"
     }
