@@ -53,6 +53,7 @@ export function App() {
   const [scanning, setScanning] = React.useState<boolean>(false);
   const [scanOutput, setScanOutput] = React.useState<string>('');
   const [error, setError] = React.useState<string | null>(null);
+  const [creatingVolume, setCreatingVolume] = React.useState<boolean>(false);
   
   // Form fields state
   const [apiToken, setApiToken] = React.useState<string>('');
@@ -63,6 +64,9 @@ export function App() {
   const [tag, setTag] = React.useState<string>('');
   const [tagError, setTagError] = React.useState<string>('');
   
+  // Constants
+  const CACHE_VOLUME = "s1-docker-extension-cache";
+
   const ddClient = useDockerDesktopClient();
 
   const fetchContainerImages = async () => {
@@ -151,6 +155,84 @@ export function App() {
     triggerScan();
   };
 
+  // Check if the cache volume exists
+  async function checkForCacheVolume() {
+    let exists = false;
+    try {
+      await ddClient.docker.cli.exec("volume", [
+        "inspect",
+        CACHE_VOLUME
+      ]).then((result: any) => {
+        console.log("Volume check result:", result);
+        if (result.stdout !== "") {
+          exists = true;
+        }
+      }).catch((err: Error) => {
+        console.log("Volume doesn't exist:", err);
+        exists = false;
+      });
+    } catch (error) {
+      console.error("Error checking volume:", error);
+      exists = false;
+    }
+    return exists;
+  }
+
+  // Create the cache volume and configure the CLI
+  async function createCacheVolume() {
+    let success = true;
+    setCreatingVolume(true);
+    try {
+      // Create the volume
+      await ddClient.docker.cli.exec("volume", ["create", CACHE_VOLUME])
+        .then((result: any) => {
+          if (result.stderr !== "") {
+            console.error("Error creating volume:", result.stderr);
+            success = false;
+          }
+        });
+      
+      // If volume was created successfully, run the config command
+      if (success) {
+        setScanOutput(prev => prev + "Configuring CLI...\n");
+        
+        // Run the config command in a container with the volume mounted
+        const configResult = await ddClient.docker.cli.exec("run", [
+          "--rm",
+          "-v",
+          "s1-docker-extension-cache:/root/.s1cns",
+          "pingsafe/s1-shift-left-cli:0.5.1",
+          "config",
+          "--service-user-api-token",
+          apiToken,
+          "--management-console-url",
+          managementUrl,
+          "--scope-type",
+          scopeType,
+          "--scope-id",
+          scopeId,
+          "--tag",
+          tag
+        ]);
+        
+        // Check if config was successful
+        if (configResult.stderr) {
+          console.error("Error configuring CLI:", configResult.stderr);
+          setScanOutput(prev => prev + `Error configuring CLI: ${configResult.stderr}\n`);
+          success = false;
+        } else {
+          setScanOutput(prev => prev + "CLI configured successfully.\n");
+        }
+      }
+    } catch (error) {
+      console.error("Exception during volume creation or configuration:", error);
+      success = false;
+    } finally {
+      setCreatingVolume(false);
+    }
+    return success;
+  }
+
   // Function to trigger the scanning process
   const triggerScan = async () => {
     if (!selectedImageName) {
@@ -164,6 +246,23 @@ export function App() {
     setError(null);
 
     try {
+      // Check if volume exists, create if needed
+      if (!(await checkForCacheVolume())) {
+        setScanOutput(prev => prev + "Creating cache volume for first run...\n");
+        ddClient.desktopUI.toast.warning(
+          `Creating cache volume for first run, this will help improve performance on subsequent scans.`
+        );
+        await createCacheVolume().then((created) => {
+          if (!created) {
+            setError("Failed to create cache volume. Continuing without cache.");
+            console.log("Failed to create volume");
+            return;
+          }
+          setScanOutput(prev => prev + "Cache volume created successfully.\n");
+        });
+        
+      }
+
       await runScanCommand();
     } catch (err: any) {
       console.error('Error during scan:', err);
@@ -178,23 +277,19 @@ export function App() {
     let stdout = '';
     let stderr = '';
     
-    // Construct the full command with the parameters from the form
-    // Format: s1-cns-cli config --service-user-api-token <TOKEN> --management-console-url <URL> --scope-type <SCOPE-TYPE> --scope-id <SCOPE-ID> --tag <TAG> && s1-cns-cli scan vuln --docker-image <SELECTED IMAGE>
-    const configCommand = `s1-cns-cli config --service-user-api-token ${apiToken} --management-console-url ${managementUrl} --scope-type ${scopeType} --scope-id ${scopeId} --tag ${tag}`;
-    const scanCommand = `s1-cns-cli scan vuln --docker-image ${selectedImageName}`;
-    const fullCommand = `${configCommand} && ${scanCommand}`;
+    console.log('Running scan command:');
     
-    console.log('Running command:', fullCommand);
-    
-    // Prepare the Docker command parts
+    // Prepare the Docker command parts with volume mounting
     const commandParts = [
       'run',
-      '--entrypoint',
-      '/bin/bash',
       '--rm',
+      '-v',
+      's1-docker-extension-cache:/root/.s1cns',  // Mount cache volume
       'pingsafe/s1-shift-left-cli:0.5.1',
-      '-c',
-      fullCommand
+      'scan',
+      'vuln',
+      '--docker-image',
+      selectedImageName
     ];
 
     try {
