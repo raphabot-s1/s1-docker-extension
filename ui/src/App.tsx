@@ -17,7 +17,11 @@ import {
   InputAdornment, 
   Checkbox,
   FormControlLabel,
-  FormHelperText
+  FormHelperText,
+  Dialog,
+  DialogTitle,
+  DialogContent,
+  DialogActions
 } from '@mui/material';
 
 // Note: This line relies on Docker Desktop's presence as a host application.
@@ -54,6 +58,7 @@ export function App() {
   const [scanOutput, setScanOutput] = React.useState<string>('');
   const [error, setError] = React.useState<string | null>(null);
   const [creatingVolume, setCreatingVolume] = React.useState<boolean>(false);
+  const [configDialogOpen, setConfigDialogOpen] = React.useState<boolean>(false);
   
   // Form fields state
   const [apiToken, setApiToken] = React.useState<string>('');
@@ -126,25 +131,6 @@ export function App() {
   };
 
   const handleScan = () => {
-    // Validate tag format before proceeding
-    if (tag && !tag.includes(':')) {
-      setTagError('Tag must be in format KEY:VALUE');
-      return;
-    }
-    
-    // Save form field values and image selection
-    const scanConfig = {
-      apiToken,
-      managementUrl,
-      scopeType,
-      scopeId: scopeId ? parseInt(scopeId, 10) : undefined,
-      tag,
-      imageId: selectedImage,
-    };
-    
-    // Log the configuration
-    console.log('Scan configuration:', scanConfig);
-    
     // Show toast notification to indicate scan is starting
     ddClient.desktopUI.toast.success(`Starting scan for ${selectedImageName}...`);
     
@@ -246,21 +232,15 @@ export function App() {
     setError(null);
 
     try {
-      // Check if volume exists, create if needed
-      if (!(await checkForCacheVolume())) {
-        setScanOutput(prev => prev + "Creating cache volume for first run...\n");
-        ddClient.desktopUI.toast.warning(
-          `Creating cache volume for first run, this will help improve performance on subsequent scans.`
+      // Check if volume exists, fail if it doesn't
+      const volumeExists = await checkForCacheVolume();
+      if (!volumeExists) {
+        setError("Scanner is not configured. Please click 'Configure Scanner' to set up the scanner first.");
+        setScanOutput("Error: Scanner is not configured. Please click the 'Configure Scanner' button above and provide the required configuration details.\n");
+        ddClient.desktopUI.toast.error(
+          `Scanner not configured. Please configure the scanner first.`
         );
-        await createCacheVolume().then((created) => {
-          if (!created) {
-            setError("Failed to create cache volume. Continuing without cache.");
-            console.log("Failed to create volume");
-            return;
-          }
-          setScanOutput(prev => prev + "Cache volume created successfully.\n");
-        });
-        
+        return;
       }
 
       await runScanCommand();
@@ -293,6 +273,7 @@ export function App() {
     ];
 
     try {
+      setScanOutput('Scanning image ' + selectedImageName + '...\n');
       // Execute the Docker command
       await ddClient.docker.cli.exec(
         commandParts[0], commandParts.slice(1),
@@ -356,102 +337,166 @@ export function App() {
         Select a container image to scan for vulnerabilities and secrets.
       </Typography>
       
-      {/* Configuration Form */}
-      <Box sx={{ mb: 4 }}>
-        <Typography variant="h6" sx={{ mb: 2 }}>Scanner Configuration</Typography>
-        
-        <Grid container spacing={3}>
-          {/* API Token (masked) */}
-          <Grid item xs={12} sm={6}>
-            <FormControl variant="outlined" fullWidth required>
-              <InputLabel htmlFor="api-token-input">API Token</InputLabel>
-              <OutlinedInput
-                id="api-token-input"
-                type={showApiToken ? 'text' : 'password'}
-                value={apiToken}
-                onChange={(e) => setApiToken(e.target.value)}
-                label="API Token"
+      {/* Configuration Dialog */}
+      <Dialog 
+        open={configDialogOpen} 
+        onClose={() => setConfigDialogOpen(false)}
+        maxWidth="md"
+        fullWidth
+      >
+        <DialogTitle>
+          Scanner Configuration
+          <Box sx={{ position: 'absolute', right: 8, top: 8 }}>
+            <Button onClick={() => setConfigDialogOpen(false)}>Close</Button>
+          </Box>
+        </DialogTitle>
+        <DialogContent>
+          <Grid container spacing={3} sx={{ mt: 0.5 }}>
+            {/* API Token (masked) */}
+            <Grid item xs={12} sm={6}>
+              <FormControl variant="outlined" fullWidth required>
+                <InputLabel htmlFor="api-token-input">API Token</InputLabel>
+                <OutlinedInput
+                  id="api-token-input"
+                  type={showApiToken ? 'text' : 'password'}
+                  value={apiToken}
+                  onChange={(e) => setApiToken(e.target.value)}
+                  label="API Token"
+                />
+                <FormControlLabel
+                  control={
+                    <Checkbox 
+                      checked={showApiToken}
+                      onChange={toggleApiTokenVisibility}
+                      size="small"
+                    />
+                  }
+                  label="Show token"
+                  sx={{ mt: 1 }}
+                />
+              </FormControl>
+            </Grid>
+            
+            {/* Management URL */}
+            <Grid item xs={12} sm={6}>
+              <TextField
+                fullWidth
+                label="Management URL"
+                variant="outlined"
+                value={managementUrl}
+                onChange={(e) => setManagementUrl(e.target.value)}
+                required
               />
-              <FormControlLabel
-                control={
-                  <Checkbox 
-                    checked={showApiToken}
-                    onChange={toggleApiTokenVisibility}
-                    size="small"
-                  />
+            </Grid>
+            
+            {/* Scope Type */}
+            <Grid item xs={12} sm={4}>
+              <FormControl fullWidth required>
+                <InputLabel id="scope-type-label">Scope Type</InputLabel>
+                <Select
+                  labelId="scope-type-label"
+                  id="scope-type-select"
+                  value={scopeType}
+                  label="Scope Type"
+                  onChange={handleScopeTypeChange}
+                >
+                  <MenuItem value="ACCOUNT">Account</MenuItem>
+                  <MenuItem value="SITE">Site</MenuItem>
+                </Select>
+              </FormControl>
+            </Grid>
+            
+            {/* Scope ID */}
+            <Grid item xs={12} sm={4}>
+              <TextField
+                fullWidth
+                label="Scope ID"
+                variant="outlined"
+                type="number"
+                value={scopeId}
+                onChange={(e) => setScopeId(e.target.value)}
+                required
+              />
+            </Grid>
+            
+            {/* Tag */}
+            <Grid item xs={12} sm={4}>
+              <TextField
+                fullWidth
+                label="Tag (KEY:VALUE)"
+                variant="outlined"
+                value={tag}
+                onChange={handleTagChange}
+                error={!!tagError}
+                helperText={tagError}
+              />
+            </Grid>
+          </Grid>
+        </DialogContent>
+        <DialogActions sx={{ px: 3, pb: 2 }}>
+          <Button onClick={() => setConfigDialogOpen(false)} variant="outlined">
+            Cancel
+          </Button>
+          <Button 
+            onClick={async () => {
+              // Close the dialog and show a loading message
+              setConfigDialogOpen(false);
+              ddClient.desktopUI.toast.success("Saving configuration and rebuilding cache...");
+              setScanOutput('Applying new configuration...\n');
+              
+              try {
+                // Check if the volume exists
+                const volumeExists = await checkForCacheVolume();
+                
+                // If it exists, remove it
+                if (volumeExists) {
+                  await ddClient.docker.cli.exec("volume", ["rm", CACHE_VOLUME]);
+                  setScanOutput(prev => prev + "Removed existing cache volume.\n");
                 }
-                label="Show token"
-                sx={{ mt: 1 }}
-              />
-            </FormControl>
-          </Grid>
-          
-          {/* Management URL */}
-          <Grid item xs={12} sm={6}>
-            <TextField
-              fullWidth
-              label="Management URL"
-              variant="outlined"
-              value={managementUrl}
-              onChange={(e) => setManagementUrl(e.target.value)}
-              required
-            />
-          </Grid>
-          
-          {/* Scope Type */}
-          <Grid item xs={12} sm={4}>
-            <FormControl fullWidth required>
-              <InputLabel id="scope-type-label">Scope Type</InputLabel>
-              <Select
-                labelId="scope-type-label"
-                id="scope-type-select"
-                value={scopeType}
-                label="Scope Type"
-                onChange={handleScopeTypeChange}
-              >
-                <MenuItem value="ACCOUNT">Account</MenuItem>
-                <MenuItem value="SITE">Site</MenuItem>
-              </Select>
-            </FormControl>
-          </Grid>
-          
-          {/* Scope ID */}
-          <Grid item xs={12} sm={4}>
-            <TextField
-              fullWidth
-              label="Scope ID"
-              variant="outlined"
-              type="number"
-              value={scopeId}
-              onChange={(e) => setScopeId(e.target.value)}
-              required
-            />
-          </Grid>
-          
-          {/* Tag */}
-          <Grid item xs={12} sm={4}>
-            <TextField
-              fullWidth
-              label="Tag (KEY:VALUE)"
-              variant="outlined"
-              value={tag}
-              onChange={handleTagChange}
-              error={!!tagError}
-              helperText={tagError}
-            />
-          </Grid>
-        </Grid>
-      </Box>
+                
+                // Create a new volume and apply configuration
+                setScanOutput(prev => prev + "Creating new cache volume with updated configuration...\n");
+                const success = await createCacheVolume();
+                
+                if (success) {
+                  ddClient.desktopUI.toast.success("Configuration applied successfully!");
+                  setScanOutput(prev => prev + "Configuration applied successfully. Ready to scan.\n");
+                } else {
+                  ddClient.desktopUI.toast.error("Failed to apply configuration. Please check your settings.");
+                  setScanOutput(prev => prev + "Failed to apply configuration. Please check your settings.\n");
+                }
+              } catch (err) {
+                console.error("Error while applying configuration:", err);
+                ddClient.desktopUI.toast.error("Error applying configuration.");
+                setScanOutput(prev => prev + `Error applying configuration: ${err}\n`);
+              }
+            }} 
+            variant="contained"
+            color="primary"
+          >
+            Save & Apply Configuration
+          </Button>
+        </DialogActions>
+      </Dialog>
       
-      {/* Image Selection */}
-      <Box sx={{ mb: 2 }}>
-        <Typography variant="h6" sx={{ mb: 2 }}>Image Selection</Typography>
-        
+      {/* Main Controls */}
+      <Box sx={{ mb: 2, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <Box sx={{ display: 'flex', alignItems: 'center' }}>
+          <Typography variant="h6" sx={{ mr: 2 }}>Image Selection</Typography>
+          <Button 
+            variant="contained" 
+            color="primary" 
+            onClick={() => setConfigDialogOpen(true)}
+            size="small"
+          >
+            Configure Scanner
+          </Button>
+        </Box>
         <Button 
           variant="outlined" 
           onClick={fetchContainerImages} 
-          sx={{ mb: 2 }}
           disabled={loading}
+          startIcon={loading ? <CircularProgress size={20} /> : undefined}
         >
           {loading ? 'Refreshing...' : 'Refresh Images'}
         </Button>
@@ -497,7 +542,7 @@ export function App() {
               variant="contained" 
               color="primary"
               onClick={handleScan}
-              disabled={!selectedImage || !apiToken || !managementUrl || !scopeId || scanning}
+              disabled={!selectedImage || scanning}
               sx={{ 
                 height: 56, // Match the height of the dropdown
                 position: 'relative',
