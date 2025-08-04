@@ -51,6 +51,9 @@ function getImageDisplayName(image: DockerImage): string {
   return image.RepoTags[0];
 }
 
+// Define scan types
+type ScanType = 'vulnerability' | 'secret';
+
 export function App() {
   // Image selection state
   const [images, setImages] = React.useState<DockerImage[]>([]);
@@ -62,6 +65,7 @@ export function App() {
   const [error, setError] = React.useState<string | null>(null);
   const [creatingVolume, setCreatingVolume] = React.useState<boolean>(false);
   const [configDialogOpen, setConfigDialogOpen] = React.useState<boolean>(false);
+  const [scanType, setScanType] = React.useState<ScanType>('vulnerability');
   
   // Form fields state
   const [apiToken, setApiToken] = React.useState<string>('');
@@ -74,6 +78,7 @@ export function App() {
   
   // Constants
   const CACHE_VOLUME = "s1-docker-extension-cache";
+  const CLI_IMAGE = "pingsafe/s1-shift-left-cli:0.5.1";
 
   const ddClient = useDockerDesktopClient();
 
@@ -190,7 +195,7 @@ export function App() {
           "--rm",
           "-v",
           "s1-docker-extension-cache:/root/.s1cns",
-          "pingsafe/s1-shift-left-cli:0.5.1",
+          CLI_IMAGE,
           "config",
           "--service-user-api-token",
           apiToken,
@@ -222,45 +227,26 @@ export function App() {
     return success;
   }
 
-  // Function to trigger the scanning process
-  const triggerScan = async () => {
-    if (!selectedImageName) {
-      console.error('No image selected');
-      return;
-    }
-
-    // Reset scan state
-    setScanning(true);
-    setScanOutput('');
-    setError(null);
-
-    try {
-      // Check if volume exists, fail if it doesn't
-      const volumeExists = await checkForCacheVolume();
-      if (!volumeExists) {
-        setError("Scanner is not configured. Please click 'Configure Scanner' to set up the scanner first.");
-        setScanOutput("Error: Scanner is not configured. Please click the 'Configure Scanner' button above and provide the required configuration details.\n");
-        ddClient.desktopUI.toast.error(
-          `Scanner not configured. Please configure the scanner first.`
-        );
-        return;
-      }
-
-      await runScanCommand();
-    } catch (err: any) {
-      console.error('Error during scan:', err);
-      setError(err.message || 'An error occurred during the scan process');
-    } finally {
-      setScanning(false);
-    }
-  };
-
   // Function to run the actual Docker command
   const runScanCommand = async () => {
     let stdout = '';
     let stderr = '';
     
-    console.log('Running scan command:');
+    // Determine the scan command based on selected scan type
+    let scanCommand = '';
+    
+    if (scanType === 'vulnerability') {
+      // Run vulnerability scan
+      scanCommand = `scan vuln --docker-image ${selectedImageName}`;
+    } else if (scanType === 'secret') {
+      // For secret scan, just show a message that it's under development
+      setScanOutput('Secret scanning feature is currently under development. Coming soon!');
+      ddClient.desktopUI.toast.success('Secret scanning is coming soon!');
+      setScanning(false);
+      return; // Early return, don't execute Docker command
+    }
+    
+    console.log(`Running ${scanType} scan command:`);
     
     // Prepare the Docker command parts with volume mounting
     const commandParts = [
@@ -268,11 +254,8 @@ export function App() {
       '--rm',
       '-v',
       's1-docker-extension-cache:/root/.s1cns',  // Mount cache volume
-      'pingsafe/s1-shift-left-cli:0.5.1',
-      'scan',
-      'vuln',
-      '--docker-image',
-      selectedImageName
+      CLI_IMAGE,
+      ...scanCommand.split(' ')
     ];
 
     try {
@@ -317,6 +300,39 @@ export function App() {
     } catch (err: any) {
       console.error('Error executing command:', err);
       throw err;
+    }
+  };
+
+  // Function to trigger the scanning process
+  const triggerScan = async () => {
+    if (!selectedImageName) {
+      console.error('No image selected');
+      return;
+    }
+
+    // Reset scan state
+    setScanning(true);
+    setScanOutput('');
+    setError(null);
+
+    try {
+      // Check if volume exists, fail if it doesn't
+      const volumeExists = await checkForCacheVolume();
+      if (!volumeExists) {
+        setError("Scanner is not configured. Please click 'Configure Scanner' to set up the scanner first.");
+        setScanOutput("Error: Scanner is not configured. Please click the 'Configure Scanner' button above and provide the required configuration details.\n");
+        ddClient.desktopUI.toast.error(
+          `Scanner not configured. Please configure the scanner first.`
+        );
+        return;
+      }
+
+      await runScanCommand();
+    } catch (err: any) {
+      console.error('Error during scan:', err);
+      setError(err.message || 'An error occurred during the scan process');
+    } finally {
+      setScanning(false);
     }
   };
 
@@ -518,6 +534,27 @@ export function App() {
         </div>
       ) : (
         <Box sx={{ mt: 2 }}>
+          {/* Scan Type Selection */}
+          <Box sx={{ mb: 3, display: 'flex', justifyContent: 'flex-start', alignItems: 'center' }}>
+            <Typography variant="subtitle1" sx={{ mr: 2 }}>Scan Type:</Typography>
+            <Box sx={{ display: 'flex' }}>
+              <Button 
+                variant={scanType === 'vulnerability' ? 'contained' : 'outlined'}
+                onClick={() => setScanType('vulnerability')}
+                sx={{ mr: 1, minWidth: '120px' }}
+              >
+                Vulnerability
+              </Button>
+              <Button 
+                variant={scanType === 'secret' ? 'contained' : 'outlined'}
+                onClick={() => setScanType('secret')}
+                sx={{ minWidth: '120px' }}
+              >
+                Secret
+              </Button>
+            </Box>
+          </Box>
+
           <Stack direction="row" spacing={2} alignItems="center">
             <FormControl sx={{ minWidth: 300 }} fullWidth>
               <InputLabel id="image-select-label">Container Image</InputLabel>
@@ -546,14 +583,14 @@ export function App() {
               variant="contained" 
               color="primary"
               onClick={handleScan}
-              disabled={!selectedImage || scanning}
+              disabled={!selectedImage || scanning || creatingVolume}
               sx={{ 
                 height: 56, // Match the height of the dropdown
                 position: 'relative',
                 '&.Mui-disabled': {
-                  bgcolor: scanning ? 'primary.main' : undefined,
-                  color: scanning ? 'primary.contrastText' : undefined,
-                  opacity: scanning ? 0.8 : 0.5
+                  bgcolor: (scanning || creatingVolume) ? 'primary.main' : undefined,
+                  color: (scanning || creatingVolume) ? 'primary.contrastText' : undefined,
+                  opacity: (scanning || creatingVolume) ? 0.8 : 0.5
                 }
               }}
             >
@@ -568,6 +605,18 @@ export function App() {
                     }}
                   />
                   Scanning...
+                </>
+              ) : creatingVolume ? (
+                <>
+                  <CircularProgress 
+                    size={24} 
+                    sx={{ 
+                      color: 'white',
+                      position: 'absolute',
+                      left: '10px'
+                    }}
+                  />
+                  Configuring...
                 </>
               ) : 'Scan'}
             </Button>
