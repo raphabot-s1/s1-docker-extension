@@ -71,7 +71,16 @@ export function App() {
     try {
       // Use the Docker Desktop API to list all images
       const result = await ddClient.docker.listImages();
-      setImages(result as DockerImage[]);
+      
+      // Sort the images alphabetically by name
+      const sortedImages = [...(result as DockerImage[])];
+      sortedImages.sort((a, b) => {
+        const aName = getImageDisplayName(a);
+        const bName = getImageDisplayName(b);
+        return aName.localeCompare(bName);
+      });
+      
+      setImages(sortedImages);
     } catch (err: any) {
       console.error('Error fetching images:', err);
       setError(err.message || 'Failed to fetch container images');
@@ -131,6 +140,12 @@ export function App() {
     
     // Log the configuration
     console.log('Scan configuration:', scanConfig);
+    
+    // Show toast notification to indicate scan is starting
+    ddClient.desktopUI.toast.success(`Starting scan for ${selectedImageName}...`);
+    
+    // Clear any previous scan output
+    setScanOutput('');
     
     // Trigger the scan
     triggerScan();
@@ -388,9 +403,29 @@ export function App() {
               color="primary"
               onClick={handleScan}
               disabled={!selectedImage || !apiToken || !managementUrl || !scopeId || scanning}
-              sx={{ height: 56 }} // Match the height of the dropdown
+              sx={{ 
+                height: 56, // Match the height of the dropdown
+                position: 'relative',
+                '&.Mui-disabled': {
+                  bgcolor: scanning ? 'primary.main' : undefined,
+                  color: scanning ? 'primary.contrastText' : undefined,
+                  opacity: scanning ? 0.8 : 0.5
+                }
+              }}
             >
-              {scanning ? 'Scanning...' : 'Scan'}
+              {scanning ? (
+                <>
+                  <CircularProgress 
+                    size={24} 
+                    sx={{ 
+                      color: 'white',
+                      position: 'absolute',
+                      left: '10px'
+                    }}
+                  />
+                  Scanning...
+                </>
+              ) : 'Scan'}
             </Button>
           </Stack>
         </Box>
