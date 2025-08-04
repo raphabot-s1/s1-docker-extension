@@ -21,8 +21,11 @@ import {
   Dialog,
   DialogTitle,
   DialogContent,
-  DialogActions
+  DialogActions,
+  IconButton,
+  Tooltip
 } from '@mui/material';
+import SettingsIcon from '@mui/icons-material/Settings';
 
 // Note: This line relies on Docker Desktop's presence as a host application.
 // If you're running this React app in a browser, it won't work properly.
@@ -332,7 +335,18 @@ export function App() {
 
   return (
     <>
-      <Typography variant="h3">Container Image Scanner</Typography>
+      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 1 }}>
+        <Typography variant="h3">Container Image Scanner</Typography>
+        <Tooltip title="Configure Scanner">
+          <IconButton 
+            color="primary" 
+            onClick={() => setConfigDialogOpen(true)}
+            size="large"
+          >
+            <SettingsIcon fontSize="large" />
+          </IconButton>
+        </Tooltip>
+      </Box>
       <Typography variant="body1" color="text.secondary" sx={{ mt: 2, mb: 3 }}>
         Select a container image to scan for vulnerabilities and secrets.
       </Typography>
@@ -481,17 +495,7 @@ export function App() {
       
       {/* Main Controls */}
       <Box sx={{ mb: 2, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <Box sx={{ display: 'flex', alignItems: 'center' }}>
-          <Typography variant="h6" sx={{ mr: 2 }}>Image Selection</Typography>
-          <Button 
-            variant="contained" 
-            color="primary" 
-            onClick={() => setConfigDialogOpen(true)}
-            size="small"
-          >
-            Configure Scanner
-          </Button>
-        </Box>
+        <Typography variant="h6">Image Selection</Typography>
         <Button 
           variant="outlined" 
           onClick={fetchContainerImages} 
